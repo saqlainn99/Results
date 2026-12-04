@@ -57,6 +57,7 @@ td.act{white-space:nowrap}
 .subject-row{margin-bottom:10px}.subject-list-header{font-size:12px;color:var(--muted);font-weight:700;margin-bottom:8px}
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:14px}
 .toast{position:fixed;right:20px;bottom:20px;background:var(--secondary);color:#fff;padding:12px 18px;border-radius:10px;opacity:0;pointer-events:none;transition:.25s;z-index:300;max-width:80vw}.toast.show{opacity:1}
+#batchPrint{display:none}
 .result-wrapper{display:none;margin-top:25px;background:#eef2f7;padding:18px 8px 28px;overflow:auto}.result-wrapper.show{display:block}
 .result-actions{display:flex;justify-content:flex-end;gap:8px;margin-bottom:14px;flex-wrap:wrap}
 /* ===== DMC (unchanged design) ===== */
@@ -98,6 +99,10 @@ td.act{white-space:nowrap}
  .result-card{width:210mm;min-height:297mm;margin:0;padding:8mm 7.5mm 10mm;box-shadow:none;border:0}
  .result-card,.result-card *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  @page{size:A4 portrait;margin:0}
+ body.batch-print>*:not(#batchPrint){display:none!important}
+ body.batch-print #batchPrint{display:block}
+ #batchPrint .result-card{height:296mm;min-height:0;overflow:hidden;break-after:page;page-break-after:always}
+ #batchPrint .result-card:last-child{break-after:auto;page-break-after:auto}
 }
 </style>
 </head>
@@ -193,7 +198,11 @@ td.act{white-space:nowrap}
         <tbody id="adminStudentTable"></tbody>
       </table>
     </div>
-    <div class="actions"><button class="btn btn-outline" onclick="exportCSV()">📊 Export list (CSV)</button></div>
+    <p class="hint" style="margin:14px 0 0">To print one class, choose it in the class filter above, then click the PDF button. Leave it on "All classes" to include every class.</p>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn btn-primary" onclick="printClassDMCs()">📑 Download all DMCs as PDF (selected class)</button>
+      <button class="btn btn-outline" onclick="exportCSV()">📊 Export list (CSV)</button>
+    </div>
   </div>
 
   <div class="result-wrapper" id="resultWrapper">
@@ -235,6 +244,7 @@ td.act{white-space:nowrap}
 
 </main>
 </div>
+<div id="batchPrint"></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -427,8 +437,7 @@ function showLatestResult(){
   if(!students.length){alert("No results are available yet.");return}
   showPage("adminPage");showResult(students[students.length-1]);
 }
-function showResult(student){
-  selectedStudent=student;
+function dmcHtml(student){
   const logo=settings.schoolLogo?`<div class="dmc-logo"><img src="${escapeAttr(settings.schoolLogo)}" alt="School Logo" onerror="this.style.display='none'"></div>`:`<div class="dmc-logo"></div>`;
   const issueDate=new Date(student.createdAt||Date.now()).toLocaleDateString("en-GB");
   const rows=student.subjects.map(s=>{
@@ -437,7 +446,7 @@ function showResult(student){
   const passMarks=Math.ceil(student.maximum*settings.passPercent/100);
   const pass=student.status==="PASS";
   const note=student.failed.length?`<small>${pass?"Promoted — failed in ":"Failed in "}${escapeHtml(student.failed.join(", "))}</small>`:"";
-  $("resultCard").innerHTML=`<div class="dmc-content">
+  return `<div class="dmc-content">
     <div class="dmc-title">${escapeHtml(settings.schoolName)}</div>
     <div class="dmc-location">${escapeHtml(settings.schoolAddress)}</div>
     <div class="dmc-top">
@@ -460,7 +469,28 @@ function showResult(student){
     <div class="dmc-status" style="color:${pass?"#176b35":"#b42318"}">Final Result: ${student.status}${note}</div>
     <div class="dmc-controller">Controller Examination<div class="dmc-controller-line"></div></div>
     <div class="dmc-footer">This is a computer-generated academic result.</div></div>`;
+}
+function showResult(student){
+  selectedStudent=student;$("resultCard").innerHTML=dmcHtml(student);
   $("resultWrapper").classList.add("show");$("resultWrapper").scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+/* One PDF with every DMC of the selected class (one card per A4 page).
+   Uses the browser's print dialog: choose "Save as PDF" as the destination. */
+async function printClassDMCs(){
+  const g=$("fClass").value;
+  const list=students.filter(s=>!g||s.className+"|"+s.section===g)
+    .sort((a,b)=>(a.className+a.section).localeCompare(b.className+b.section,undefined,{numeric:true})||String(a.roll).localeCompare(String(b.roll),undefined,{numeric:true}));
+  if(!list.length){alert("No results to print. Save some results first.");return}
+  const box=$("batchPrint"),oldTitle=document.title;
+  box.innerHTML=list.map(s=>`<div class="result-card">${dmcHtml(s)}</div>`).join("");
+  document.body.classList.add("batch-print");
+  document.title=g?"Class "+g.replace("|","-")+" Results":"All Classes Results";
+  await Promise.all([...box.querySelectorAll("img")].map(i=>i.complete?1:new Promise(r=>{i.onload=i.onerror=r;setTimeout(r,3000)})));
+  const done=()=>{document.body.classList.remove("batch-print");box.innerHTML="";document.title=oldTitle;window.removeEventListener("afterprint",done)};
+  window.addEventListener("afterprint",done);
+  toast(list.length+" result cards ready. Choose 'Save as PDF' in the print window.");
+  setTimeout(()=>window.print(),300);
 }
 function closeResult(){$("resultWrapper").classList.remove("show");selectedStudent=null}
 function printResult(){if(!selectedStudent){alert("Please select a result first.");return}window.print()}
